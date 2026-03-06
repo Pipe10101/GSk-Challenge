@@ -1,0 +1,259 @@
+"""
+combine_prevalencia.py
+Combines 6 Spanish health prevalence XLS files into a single Excel database.
+
+Requirements:
+    pip install pandas openpyxl xlrd
+
+Usage:
+    Place this script in the same folder as the .xls files, then run:
+        python combine_prevalence.py
+
+Output:
+    base_datos_prevalencia.xlsx  (created in the same folder)
+"""
+
+import os
+import pandas as pd
+from openpyxl import load_workbook
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.utils import get_column_letter
+
+# ── 1. Configuration ──────────────────────────────────────────────────────────
+
+SCRIPT_DIR = "/Users/felipedeleon/Desktop/GSk-Challenge"
+
+FILES = {
+    "Cardiopatia_Isquemica":    "Prevalencia_registrada_de_cardiopatia_isquemica_en_poblacion_de_40_y_mas_anos.xls",
+    "Hipertension_Arterial":    "Prevalencia_registrada_de_hipertension_arterial_en_poblacion_general.xls",
+    "Diabetes_Mellitus":        "Prevalencia_registrada_de_diabetes_mellitus_en_poblacion_general.xls",
+    "EPOC":                     "Prevalencia_registrada_de_EPOC_en_poblacion_de_40_y_mas_anos.xls",
+    "Trastornos_Mentales":      "Prevalencia_registrada_de_trastornos_mentales_en_poblacion_general.xls",
+    "Sindromes_Dolorosos":      "Prevalencia_registrada_de_sindromes_dolorosos_de_columna_vertebral_en_poblacion_general.xls",
+}
+
+OUTPUT_FILE = os.path.join(SCRIPT_DIR, "base_datos_prevalencia.xlsx")
+
+YEARS = list(range(2013, 2024))   # 2013 – 2023
+GENDERS = ["Hombres", "Mujeres", "Total"]
+
+
+# ── 2. Parse one XLS file → tidy DataFrame ────────────────────────────────────
+
+def parse_file(filepath: str, condition_name: str) -> pd.DataFrame:
+    """
+    Raw layout:
+        row 0  – title (ignored)
+        row 1  – 'CC.AA.' + 'Años' (ignored)
+        row 2  – year labels every 3 columns starting at col 1
+        row 3  – Hombres / Mujeres / Total repeated
+        row 4+ – data rows (region + values)
+
+    Returns a tidy DataFrame with columns:
+        Condicion | CCAA | Año | Hombres | Mujeres | Total
+    """
+    raw = pd.read_excel(filepath, sheet_name=0, header=None)
+
+    records = []
+    for row_idx in range(4, len(raw)):
+        ccaa = raw.iloc[row_idx, 0]
+        if pd.isna(ccaa):
+            continue
+        ccaa = str(ccaa).strip()
+
+        for i, year in enumerate(YEARS):
+            col_base = 1 + i * 3          # Hombres column for this year
+            hombres = raw.iloc[row_idx, col_base]
+            mujeres = raw.iloc[row_idx, col_base + 1]
+            total   = raw.iloc[row_idx, col_base + 2]
+
+            records.append({
+                "Condicion": condition_name,
+                "CCAA":      ccaa,
+                "Año":       year,
+                "Hombres":   hombres,
+                "Mujeres":   mujeres,
+                "Total":     total,
+            })
+
+    return pd.DataFrame(records)
+
+
+# ── 3. Build combined DataFrame ───────────────────────────────────────────────
+
+def build_database() -> pd.DataFrame:
+    frames = []
+    for condition, filename in FILES.items():
+        path = os.path.join(SCRIPT_DIR, filename)
+        if not os.path.exists(path):
+            print(f"  [WARNING] File not found, skipping: {filename}")
+            continue
+        print(f"  Reading: {filename}")
+        df = parse_file(path, condition)
+        frames.append(df)
+        print(f"    → {len(df)} rows parsed")
+
+    if not frames:
+        raise FileNotFoundError("No source files were found. Check that the .xls files are in the same folder as this script.")
+
+    combined = pd.concat(frames, ignore_index=True)
+    combined["Hombres"] = pd.to_numeric(combined["Hombres"], errors="coerce")
+    combined["Mujeres"] = pd.to_numeric(combined["Mujeres"], errors="coerce")
+    combined["Total"]   = pd.to_numeric(combined["Total"],   errors="coerce")
+    return combined
+
+
+# ── 4. Write to Excel with formatting ─────────────────────────────────────────
+
+def style_sheet(ws, df: pd.DataFrame):
+    """Apply professional formatting to an openpyxl worksheet."""
+
+    # Colour palette
+    HEADER_FILL   = PatternFill("solid", start_color="1F4E79", end_color="1F4E79")
+    ALT_ROW_FILL  = PatternFill("solid", start_color="D6E4F0", end_color="D6E4F0")
+    HEADER_FONT   = Font(name="Arial", bold=True, color="FFFFFF", size=10)
+    CELL_FONT     = Font(name="Arial", size=10)
+    CENTER        = Alignment(horizontal="center", vertical="center")
+    LEFT          = Alignment(horizontal="left",   vertical="center")
+    thin          = Side(style="thin", color="B0C4DE")
+    BORDER        = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    # Write header
+    headers = list(df.columns)
+    for col_idx, header in enumerate(headers, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=header)
+        cell.font      = HEADER_FONT
+        cell.fill      = HEADER_FILL
+        cell.alignment = CENTER
+        cell.border    = BORDER
+
+    # Write data rows
+    condition_colors = {}
+    conditions = df["Condicion"].unique().tolist()
+    alt_fills = [
+        PatternFill("solid", start_color="EBF5FB", end_color="EBF5FB"),
+        PatternFill("solid", start_color="FDFEFE", end_color="FDFEFE"),
+    ]
+    for i, cond in enumerate(conditions):
+        condition_colors[cond] = alt_fills[i % 2]
+
+    for row_idx, (_, row) in enumerate(df.iterrows(), start=2):
+        fill = condition_colors.get(row["Condicion"], alt_fills[0])
+        for col_idx, value in enumerate(row, start=1):
+            cell = ws.cell(row=row_idx, column=col_idx, value=value)
+            cell.fill   = fill
+            cell.border = BORDER
+            col_name = headers[col_idx - 1]
+            if col_name in ("Hombres", "Mujeres", "Total", "Año"):
+                cell.alignment  = CENTER
+                if col_name != "Año":
+                    cell.number_format = "0.00"
+            else:
+                cell.alignment = LEFT
+            cell.font = CELL_FONT
+
+    # Column widths
+    col_widths = {"Condicion": 28, "CCAA": 36, "Año": 8,
+                "Hombres": 12, "Mujeres": 12, "Total": 12}
+    for col_idx, header in enumerate(headers, start=1):
+        ws.column_dimensions[get_column_letter(col_idx)].width = col_widths.get(header, 14)
+
+    # Freeze header row
+    ws.freeze_panes = "A2"
+
+    # Auto-filter
+    ws.auto_filter.ref = ws.dimensions
+
+
+def write_summary_sheet(wb, df: pd.DataFrame):
+    """Add a Summary sheet with total counts per condition and year range."""
+    ws = wb.create_sheet("Resumen")
+
+    HEADER_FILL = PatternFill("solid", start_color="1F4E79", end_color="1F4E79")
+    HEADER_FONT = Font(name="Arial", bold=True, color="FFFFFF", size=11)
+    TITLE_FONT  = Font(name="Arial", bold=True, size=14, color="1F4E79")
+    CELL_FONT   = Font(name="Arial", size=10)
+    thin        = Side(style="thin", color="B0C4DE")
+    BORDER      = Border(left=thin, right=thin, top=thin, bottom=thin)
+    CENTER      = Alignment(horizontal="center", vertical="center")
+
+    ws["A1"] = "Base de Datos – Prevalencia Registrada de Enfermedades Crónicas (España)"
+    ws["A1"].font      = TITLE_FONT
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[1].height = 28
+
+    ws["A3"] = "Fuente:"
+    ws["B3"] = "Ministerio de Sanidad – Sistema de Información de Atención Primaria (SIAP)"
+    ws["A4"] = "Años cubiertos:"
+    ws["B4"] = f"{df['Año'].min()} – {df['Año'].max()}"
+    ws["A5"] = "Total registros:"
+    ws["B5"] = len(df)
+    ws["A6"] = "Comunidades/ciudades:"
+    ws["B6"] = df["CCAA"].nunique()
+
+    for r in range(3, 7):
+        ws.cell(r, 1).font = Font(name="Arial", bold=True, size=10)
+        ws.cell(r, 2).font = CELL_FONT
+
+    # Summary table
+    summary_row = 9
+    ws.cell(summary_row, 1, "Condición").font = HEADER_FONT
+    ws.cell(summary_row, 1).fill = HEADER_FILL
+    ws.cell(summary_row, 1).alignment = CENTER
+    ws.cell(summary_row, 1).border = BORDER
+    ws.cell(summary_row, 2, "Nº registros").font = HEADER_FONT
+    ws.cell(summary_row, 2).fill = HEADER_FILL
+    ws.cell(summary_row, 2).alignment = CENTER
+    ws.cell(summary_row, 2).border = BORDER
+
+    alt = [
+        PatternFill("solid", start_color="D6E4F0", end_color="D6E4F0"),
+        PatternFill("solid", start_color="FDFEFE", end_color="FDFEFE"),
+    ]
+    for i, (cond, grp) in enumerate(df.groupby("Condicion")):
+        r = summary_row + 1 + i
+        ws.cell(r, 1, cond).fill   = alt[i % 2]
+        ws.cell(r, 1).font         = CELL_FONT
+        ws.cell(r, 1).border       = BORDER
+        ws.cell(r, 2, len(grp)).fill  = alt[i % 2]
+        ws.cell(r, 2).font            = CELL_FONT
+        ws.cell(r, 2).alignment       = CENTER
+        ws.cell(r, 2).border          = BORDER
+
+    ws.column_dimensions["A"].width = 30
+    ws.column_dimensions["B"].width = 18
+
+
+# ── 5. Main ───────────────────────────────────────────────────────────────────
+
+def main():
+    print("\n=== Building combined prevalence database ===\n")
+
+    df = build_database()
+    print(f"\nTotal rows in combined dataset: {len(df)}")
+
+    print(f"\nWriting to: {OUTPUT_FILE}")
+    with pd.ExcelWriter(OUTPUT_FILE, engine="openpyxl") as writer:
+        df.to_excel(writer, sheet_name="Datos", index=False)
+
+    wb = load_workbook(OUTPUT_FILE)
+    style_sheet(wb["Datos"], df)
+    write_summary_sheet(wb, df)
+
+    # Move Resumen sheet to first position
+    wb.move_sheet("Resumen", offset=-wb.sheetnames.index("Resumen"))
+
+    wb.save(OUTPUT_FILE)
+    print("Done! File saved successfully.\n")
+
+
+if __name__ == "__main__":
+    main()
+OUTPUT_FILE = os.path.join(SCRIPT_DIR, "base_datos_prevalencia.xlsx")
+```
+
+And `SCRIPT_DIR` is `/Users/felipedeleon/Desktop/GSk-Challenge` — so it will save the file there automatically when you run it.
+
+Just run:
+```
+python3 /Users/felipedeleon/Desktop/GSk-Challenge/combine_prevalencia_v2.py
