@@ -12,7 +12,6 @@ Usage:
 Output:
     base_datos_prevalencia.xlsx  (created in the same folder)
 """
-
 import os
 import pandas as pd
 from openpyxl import load_workbook
@@ -102,9 +101,7 @@ def build_database() -> pd.DataFrame:
     combined["Total"]   = pd.to_numeric(combined["Total"],   errors="coerce")
     return combined
 
-
 # ── 4. Write to Excel with formatting ─────────────────────────────────────────
-
 def style_sheet(ws, df: pd.DataFrame):
     """Apply professional formatting to an openpyxl worksheet."""
 
@@ -164,7 +161,6 @@ def style_sheet(ws, df: pd.DataFrame):
     # Auto-filter
     ws.auto_filter.ref = ws.dimensions
 
-
 def write_summary_sheet(wb, df: pd.DataFrame):
     """Add a Summary sheet with total counts per condition and year range."""
     ws = wb.create_sheet("Resumen")
@@ -222,7 +218,6 @@ def write_summary_sheet(wb, df: pd.DataFrame):
 
     ws.column_dimensions["A"].width = 30
     ws.column_dimensions["B"].width = 18
-
 
 # ── 5. Main ───────────────────────────────────────────────────────────────────
 
